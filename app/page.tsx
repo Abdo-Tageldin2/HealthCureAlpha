@@ -1,9 +1,8 @@
-// --- File: app/page.tsx (WITH CONSENT) ---
+// --- File: app/page.tsx (WITH CONFIRMATION MODAL) ---
 'use client';
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link'; // Import Link for the policy
 import { supabase } from '../lib/supabaseClient'; 
 
 // --- Import our shadcn/ui components ---
@@ -26,7 +25,69 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Checkbox } from '@/components/ui/checkbox'; // <-- NEW IMPORT
+// NEW imports for the modal
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogDescription,
+} from '@/components/ui/dialog';
+
+// --- This is the policy text, moved from the terms page ---
+function PolicyText() {
+  return (
+    <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
+      <p>
+        By creating an account, you ("User") agree to these Terms of Service and
+        our mandatory Security Policy. You are accessing a system containing
+        highly sensitive Patient Health Information (PHI) and Personally
+        Identifiable Information (PII). You are legally and ethically
+        bound to protect this data in accordance with HIPAA and other
+        applicable laws.
+      </p>
+      <section className="space-y-1">
+        <h3 className="font-semibold">Data We Collect</h3>
+        <p>
+          We collect the minimum data necessary to perform your role,
+          including: Full Name, Email, National ID Number, Gender, Date of
+          Birth, Phone Number, and (if applicable) Medical License Number.
+          Your agreement to this policy is timestamped and audited.
+        </p>
+      </section>
+      <section className="space-y-1">
+        <h3 className="font-semibold">Security & Access Control (HIPAA)</h3>
+        <p>
+          Our system is built on a "Zero Trust" model with Role-Based
+          Access Control (RBAC) at the database level.
+        </p>
+        <ul className="list-disc pl-5 space-y-1">
+          <li>
+            <strong>Patients:</strong> You can only read *your own* records and
+            *your assigned* care team's contact info.
+          </li>
+          <li>
+            <strong>Staff:</strong> You can only read/write records for
+            patients *you are assigned to*.
+          </li>
+          <li>
+            <strong>Admins:</strong> You can manage users but have *no access*
+            to any patient health data.
+          </li>
+        </ul>
+      </section>
+      <section className="space-y-1">
+        <h3 className="font-semibold">Your Responsibilities</h3>
+        <p>
+          You agree to use a strong password, never share your account, and
+          log out after every session. All actions are logged.
+        </p>
+      </section>
+    </div>
+  );
+}
+
 
 export default function Home() {
   const router = useRouter();
@@ -42,19 +103,18 @@ export default function Home() {
   const [gender, setGender] = useState('');
   const [nationalId, setNationalId] = useState('');
   
-  // --- NEW: State for the checkbox ---
-  const [agreed, setAgreed] = useState(false);
+  // --- NEW: State for the confirmation modal ---
+  const [isModalOpen, setIsModalOpen] = useState(false);
 
   // --- UI State ---
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // --- Handle Login ---
+  // --- Handle Login (unchanged) ---
   const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setLoading(true);
     setErrorMessage(null);
-
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: email,
@@ -69,21 +129,19 @@ export default function Home() {
     }
   };
 
-  // --- Handle Sign Up ---
-  const handleSignUp = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  // --- Handle Sign Up (CHANGED) ---
+  // This is no longer triggered by 'onSubmit', but by the modal button
+  const handleSignUp = async () => {
     setLoading(true);
     setErrorMessage(null);
 
-    // Frontend validation. We already know 'agreed' is true 
-    // because the button wouldn't be clickable otherwise.
-
     try {
       // 1. Check for universal fields
-      if (!gender || !nationalId || !fullName) {
-        throw new Error('Full Name, Gender, and National ID are required.');
+      if (!gender || !nationalId || !fullName || !email || !password) {
+        throw new Error('All fields are required to sign up.');
       }
-      // ... (rest of the metadata building) ...
+      
+      // 2. Build the metadata
       const metadata: { [key: string]: any } = { 
         full_name: fullName, 
         role: role,
@@ -106,10 +164,14 @@ export default function Home() {
         options: { data: metadata },
       });
       if (error) throw error;
+
+      // Success!
+      setIsModalOpen(false); // Close the modal
       alert('Sign up successful! You can now log in.');
       
     } catch (error: any) {
       setErrorMessage(error.message);
+      // Don't close the modal, let them see the error
     } finally {
       setLoading(false);
     }
@@ -162,7 +224,8 @@ export default function Home() {
         {/* --- SIGN UP TAB --- */}
         <TabsContent value="signup">
           <Card>
-            <form onSubmit={handleSignUp}>
+            {/* This form no longer submits. It just holds the data. */}
+            <form onSubmit={(e) => e.preventDefault()}>
               <CardHeader>
                 <CardTitle>Create an Account</CardTitle>
                 <CardDescription>
@@ -171,7 +234,7 @@ export default function Home() {
               </CardHeader>
               <CardContent className="space-y-4">
                 
-                {/* --- All the existing fields (name, email, etc) --- */}
+                {/* --- All the existing form fields... --- */}
                 <div className="space-y-2">
                   <Label htmlFor="name">Full Name</Label>
                   <Input id="name" type="text" placeholder="Dr. John Doe" required
@@ -240,45 +303,61 @@ export default function Home() {
                       value={licenseNumber} onChange={(e) => setLicenseNumber(e.target.value)} />
                   </div>
                 )}
-
-                {/* --- NEW: The Checkbox --- */}
-                <div className="flex items-center space-x-2 border-t pt-4">
-                  <Checkbox 
-                    id="terms" 
-                    checked={agreed}
-                    onCheckedChange={(checked) => setAgreed(checked as boolean)}
-                  />
-                  <Label
-                    htmlFor="terms"
-                    className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-                  >
-                    I agree to the 
-                    <Link href="/terms" className="underline text-blue-500 hover:text-blue-600">
-                      Terms & Security Policy
-                    </Link>
-                  </Label>
-                </div>
-
+                {/* --- Checkbox is GONE from here --- */}
               </CardContent>
               <CardFooter className="flex-col items-start">
                 <Button 
-                  type="submit" 
-                  // --- THIS IS THE NEW LOGIC ---
-                  disabled={loading || !agreed} 
+                  type="button" // <-- CHANGED
+                  onClick={() => setIsModalOpen(true)} // <-- CHANGED
+                  disabled={loading} 
                   className="w-full"
                 >
-                  {loading ? 'Creating Account...' : 'Create Account'}
+                  Create Account
                 </Button>
-                {errorMessage && (
-                  <p className="mt-4 text-center text-sm font-medium text-red-500">
-                    {errorMessage}
-                  </p>
-                )}
+                {/* Form-level errors (like 'All fields required') 
+                    will now appear inside the modal. */}
               </CardFooter>
             </form>
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* --- NEW: The Confirmation Modal --- */}
+      <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
+        <DialogContent className="sm:max-w-[600px]">
+          <DialogHeader>
+            <DialogTitle className="text-2xl">Terms of Service & Security Policy</DialogTitle>
+            <DialogDescription>
+              Please read and agree to the following terms before creating
+              your account.
+            </DialogDescription>
+          </DialogHeader>
+          
+          {/* Scrollable policy text */}
+          <div className="max-h-[400px] overflow-y-auto space-y-4 p-4 border rounded-md">
+            <PolicyText />
+          </div>
+
+          {/* Show errors (like "All fields required") inside the modal */}
+          {errorMessage && (
+            <p className="text-center text-sm font-medium text-red-500">
+              {errorMessage}
+            </p>
+          )}
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button 
+              onClick={handleSignUp} // <-- The REAL submit button
+              disabled={loading}
+            >
+              {loading ? 'Creating...' : 'I Agree & Create Account'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

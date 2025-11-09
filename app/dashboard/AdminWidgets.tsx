@@ -1,34 +1,15 @@
-// --- File: app/dashboard/AdminWidgets.tsx (UPGRADED) ---
+// --- File: app/dashboard/AdminWidgets.tsx (FINAL, WORKING) ---
 'use client';
 
 import { useEffect, useState } from 'react';
-import { supabase } from '../../lib/supabaseClient'; // Note the path
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-  DialogFooter,
-  DialogDescription,
-} from '@/components/ui/dialog';
+import { supabase } from '../../lib/supabaseClient';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { toast } from 'sonner';
 
 // --- Types ---
 type Profile = {
@@ -36,6 +17,7 @@ type Profile = {
   full_name: string;
   email: string;
   role: 'patient' | 'doctor' | 'nurse' | 'admin';
+  is_verified: boolean;
   [key: string]: any;
 };
 
@@ -50,90 +32,110 @@ export default function AdminWidgets() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   
+  // State for UI controls
   const [pendingRoles, setPendingRoles] = useState<{ [userId: string]: string }>({});
-  
-  // --- NEW State for the Dialog ---
+  const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
-  const [isDialogOpen, setIsDialogOpen] = useState(false);
-
 
   // --- Fetch all users AND all staff ---
   async function fetchData() {
     setLoading(true);
     setError(null);
-    
     try {
-      // 1. Fetch all user profiles
+      // 1. Fetch all users by calling our new, secure function
       const { data: usersData, error: usersError } = await supabase
-        .from('profiles')
-        .select('*');
+        .rpc('get_all_users_as_admin');
+        
       if (usersError) throw usersError;
       setUsers(usersData as Profile[]);
 
-      // 2. Fetch all staff (doctors and nurses)
-      const { data: staffData, error: staffError } = await supabase
-        .from('profiles')
-        .select('id, full_name')
-        .in('role', ['doctor', 'nurse']);
-      if (staffError) throw staffError;
-      setAllStaff(staffData as Staff[]);
+      // 2. Filter the user list to get all staff
+      const staffList = (usersData as Profile[]).filter(
+        (user) => user.role === 'doctor' || user.role === 'nurse'
+      );
+      setAllStaff(staffList);
 
     } catch (err: any) {
       console.error('Error fetching data:', err);
       setError(err.message);
+      if (String(err.message).includes('403: Not authorized')) {
+        setError("Security Error: You do not have permission to view all users. This has been logged.");
+      }
     } finally {
       setLoading(false);
     }
   }
 
-  // --- Run fetchData when the component loads ---
   useEffect(() => {
     fetchData();
   }, []);
 
-  // --- Handle Role Update (existing function) ---
+  // --- Handle Role Update ---
   const handleRoleUpdate = async (userId: string) => {
     const newRole = pendingRoles[userId];
     if (!newRole) return;
 
+    // Call our new secure SQL function
     const { error } = await supabase
-      .from('profiles')
-      .update({ role: newRole })
-      .eq('id', userId);
+      .rpc('admin_update_user_role', {
+        user_id_to_update: userId,
+        new_role: newRole
+      });
 
     if (error) {
-      alert('Error updating role: ' + error.message);
+      console.error("Error updating role:", error);
+      toast.error('Error updating role: ' + error.message);
     } else {
-      alert('Role updated successfully!');
+      toast.success('Role updated successfully!');
       fetchData(); // Refresh list
     }
   };
 
-  // --- NEW: Handle Assign Staff ---
+  // --- Handle Assign Staff ---
   const handleAssignStaff = async () => {
     if (!selectedPatientId || !selectedStaffId) {
-      alert('Please select a patient and a staff member.');
+      toast.error("Please select a patient and a staff member.");
       return;
     }
 
-    // RLS: Admin can insert into this table
+    // Call our new secure SQL function
     const { error } = await supabase
-      .from('staff_patient_assignments')
-      .insert({
-        patient_id: selectedPatientId,
-        staff_id: selectedStaffId
+      .rpc('admin_assign_staff', {
+        staff_id_to_assign: selectedStaffId,
+        patient_id_to_assign: selectedPatientId
       });
 
     if (error) {
-      // This will fail if the assignment already exists (thanks to our 'unique' constraint)
-      alert('Error assigning staff: ' + error.message);
+      if (String(error.message).includes('23505')) { 
+        toast.error("This staff member is already assigned to this patient.");
+      } else {
+        console.error("Error assigning staff:", error);
+        toast.error('Error assigning staff: ' + error.message);
+      }
     } else {
-      alert('Staff assigned successfully!');
-      setIsDialogOpen(false); // Close the dialog
+      toast.success('Staff assigned successfully!');
+      setIsDialogOpen(false);
       setSelectedPatientId(null);
       setSelectedStaffId(null);
-      // We don't need to refresh data, the assignment is just done
+      // No need to refresh, the assignment is just done
+    }
+  };
+  
+  // --- Handle Verify User ---
+  const handleVerifyUser = async (userId: string) => {
+    // Call our new secure SQL function
+    const { error } = await supabase
+      .rpc('admin_verify_user', {
+        user_id_to_verify: userId
+      });
+    
+    if (error) {
+      console.error("Error verifying user:", error);
+      toast.error("Error verifying user: " + error.message);
+    } else {
+      toast.success("User has been verified and is now active!");
+      fetchData(); // Refresh the table
     }
   };
 
@@ -143,9 +145,9 @@ export default function AdminWidgets() {
   return (
     <Card className="col-span-1 md:col-span-2 lg:col-span-3">
       <CardHeader>
-        <CardTitle>User Management & Access Provisioning</CardTitle>
+        <CardTitle>User Management & Verification</CardTitle>
         <CardDescription>
-          Assign roles and manage staff-patient assignments.
+          Verify staff, assign roles, and manage staff-patient assignments.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -155,6 +157,7 @@ export default function AdminWidgets() {
               <TableHead>Full Name</TableHead>
               <TableHead>Email</TableHead>
               <TableHead>Current Role</TableHead>
+              <TableHead>Status</TableHead>
               <TableHead>Change Role</TableHead>
               <TableHead>Actions</TableHead>
             </TableRow>
@@ -164,9 +167,21 @@ export default function AdminWidgets() {
               <TableRow key={user.id}>
                 <TableCell>{user.full_name}</TableCell>
                 <TableCell>{user.email}</TableCell>
-                <TableCell className="font-medium">{user.role}</TableCell>
+                <TableCell className="font-medium capitalize">{user.role}</TableCell>
+                
+                {/* --- Status Column --- */}
                 <TableCell>
-                  {/* --- Role Update --- */}
+                  {user.role === 'patient' ? (
+                    <Badge variant="outline">N/A</Badge>
+                  ) : user.is_verified ? (
+                    <Badge variant="default" className="bg-green-600">Verified</Badge>
+                  ) : (
+                    <Badge variant="destructive">Pending</Badge>
+                  )}
+                </TableCell>
+                
+                {/* --- Role Update --- */}
+                <TableCell>
                   <div className="flex gap-2">
                     <Select
                       onValueChange={(newRole) => {
@@ -188,13 +203,13 @@ export default function AdminWidgets() {
                       onClick={() => handleRoleUpdate(user.id)}
                       disabled={!pendingRoles[user.id]}
                     >
-                      Update Role
+                      Update
                     </Button>
                   </div>
                 </TableCell>
-                <TableCell>
-                  {/* --- NEW: Assign Staff Button --- */}
-                  {/* We only show this button if the user is a 'patient' */}
+                
+                {/* --- Actions (Assign/Verify) --- */}
+                <TableCell className="flex gap-2">
                   {user.role === 'patient' && (
                     <Dialog open={isDialogOpen && selectedPatientId === user.id} onOpenChange={setIsDialogOpen}>
                       <DialogTrigger asChild>
@@ -211,9 +226,6 @@ export default function AdminWidgets() {
                       <DialogContent>
                         <DialogHeader>
                           <DialogTitle>Assign Staff to {user.full_name}</DialogTitle>
-                          <DialogDescription>
-                            Select a doctor or nurse to assign to this patient.
-                          </DialogDescription>
                         </DialogHeader>
                         <div className="space-y-4 py-4">
                           <Select onValueChange={setSelectedStaffId}>
@@ -235,6 +247,17 @@ export default function AdminWidgets() {
                         </DialogFooter>
                       </DialogContent>
                     </Dialog>
+                  )}
+                  
+                  {/* --- Verify Button --- */}
+                  {user.role !== 'patient' && !user.is_verified && (
+                    <Button
+                      variant="default"
+                      className="bg-green-600 hover:bg-green-700"
+                      onClick={() => handleVerifyUser(user.id)}
+                    >
+                      Verify
+                    </Button>
                   )}
                 </TableCell>
               </TableRow>
