@@ -39,3 +39,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+# Local Env Files (NEVER COMMIT THESE)
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Allow commiting the example file (if you have one)
+!.env.example

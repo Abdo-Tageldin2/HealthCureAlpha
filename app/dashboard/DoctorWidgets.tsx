@@ -1,4 +1,4 @@
-// --- File: app/dashboard/DoctorWidgets.tsx (FINAL, NO-LOOP) ---
+// --- File: app/dashboard/DoctorWidgets.tsx (WITH AUDIT LOG) ---
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -7,15 +7,14 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from 'sonner';
 import type { User } from '@supabase/supabase-js';
-import AppointmentList from './AppointmentList'; // <-- This should be here
+import AppointmentList from './AppointmentList';
 
-// --- Type for a Patient's profile (unchanged) ---
 type PatientProfile = {
   id: string;
   full_name: string;
@@ -24,7 +23,6 @@ type PatientProfile = {
   date_of_birth: string;
 };
 
-// --- "Add Record" Form (SIMPLIFIED FOR DOCTOR) ---
 function AddRecordForm({
   patient,
   staffUser,
@@ -36,7 +34,19 @@ function AddRecordForm({
 }) {
   const [loading, setLoading] = useState(false);
   const [diagnosis, setDiagnosis] = useState('');
-  const [summary, setSummary] = useState(''); // Only summary
+  const [summary, setSummary] = useState('');
+
+  // --- SILENT AUDIT LOG ON OPEN ---
+  useEffect(() => {
+    const logAccess = async () => {
+      await supabase.from('access_logs').insert({
+        staff_id: staffUser.id,
+        action: 'Accessed Patient Record',
+        details: `Patient: ${patient.full_name} (${patient.email})`
+      });
+    };
+    logAccess();
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,7 +57,6 @@ function AddRecordForm({
     setLoading(true);
 
     try {
-      // 1. Create the Hospital Stay
       const { data: newStay, error: stayError } = await supabase
         .from('hospital_stays')
         .insert({
@@ -60,7 +69,6 @@ function AddRecordForm({
         .single();
       if (stayError) throw stayError;
 
-      // 2. Build array of records (summary only)
       const recordsToInsert = [];
       const created_by_staff_id = staffUser.id;
 
@@ -74,7 +82,6 @@ function AddRecordForm({
         });
       }
 
-      // 3. Insert the array
       if (recordsToInsert.length > 0) {
         const { error: recordError } = await supabase
           .from('health_records')
@@ -83,14 +90,14 @@ function AddRecordForm({
       }
 
       toast.success("Success!", {
-        description: `New stay created for ${patient.full_name} with ${recordsToInsert.length} record(s).`,
+        description: `New stay created for ${patient.full_name}.`,
       });
       onClose();
 
     } catch (error: any) {
       console.error('Error creating record:', error);
       toast.error("Security Check Failed", {
-        description: `Could not create record: ${error.message}`,
+        description: error.message,
       });
     } finally {
       setLoading(false);
@@ -98,42 +105,24 @@ function AddRecordForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 max-h-[70vh] overflow-y-auto pr-6">
+    <form onSubmit={handleSubmit} className="space-y-4">
       <div className="space-y-2">
-        <Label htmlFor="diagnosis" className="text-lg">Primary Diagnosis (for the visit)</Label>
-        <Input
-          id="diagnosis"
-          value={diagnosis}
-          onChange={(e) => setDiagnosis(e.target.value)}
-          placeholder="e.g., Routine Checkup"
-          required
-        />
+        <Label htmlFor="diagnosis">Primary Diagnosis</Label>
+        <Input id="diagnosis" value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} placeholder="e.g., Routine Checkup" required />
       </div>
-
-      <p className="text-sm text-gray-500">Add an optional summary:</p>
-
+      <p className="text-sm text-gray-500">Add summary:</p>
       <fieldset className="space-y-2 border-t pt-4">
         <legend className="font-semibold">Discharge Summary</legend>
-        <Textarea
-          id="summary"
-          value={summary}
-          onChange={(e) => setSummary(e.target.value)}
-          placeholder="Patient was admitted..."
-        />
+        <Textarea id="summary" value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="Patient notes..." />
       </fieldset>
-
-      <DialogFooter className="sticky bottom-0 bg-white dark:bg-gray-800 pt-4">
+      <DialogFooter>
         <Button variant="outline" onClick={onClose} type="button">Cancel</Button>
-        <Button type="submit" disabled={loading}>
-          {loading ? 'Saving...' : 'Save Stay & Summary'}
-        </Button>
+        <Button type="submit" disabled={loading}>{loading ? 'Saving...' : 'Save Record'}</Button>
       </DialogFooter>
     </form>
   );
 }
 
-
-// --- Main Doctor Widget Component ---
 export default function DoctorWidgets() {
   const [patients, setPatients] = useState<PatientProfile[]>([]);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -150,11 +139,7 @@ export default function DoctorWidgets() {
         if (authError || !user) throw new Error('User not found');
         setCurrentUser(user);
 
-        // --- THIS IS THE UPGRADE ---
-        // We now call our new, safe function
-        const { data: patientData, error: patientError } = await supabase
-          .rpc('get_my_assigned_patients');
-            
+        const { data: patientData, error: patientError } = await supabase.rpc('get_my_assigned_patients');
         if (patientError) throw patientError;
         setPatients(patientData as PatientProfile[] || []);
         
@@ -168,24 +153,19 @@ export default function DoctorWidgets() {
     fetchAssignedPatients();
   }, []);
 
-  if (loading || !currentUser) return <div>Loading assigned patient list...</div>;
+  if (loading || !currentUser) return <div>Loading...</div>;
   if (error) return <div className="text-red-500">Error: {error}</div>;
 
   return (
     <>
       <AppointmentList />
-    
       <Card className="col-span-1 md:col-span-2 lg:col-span-3">
         <CardHeader>
           <CardTitle>My Assigned Patients (Doctor)</CardTitle>
-          <CardDescription>
-            View patients and create new stays with a diagnosis.
-          </CardDescription>
+          <CardDescription>View patients and create new stays.</CardDescription>
         </CardHeader>
         <CardContent>
-          {patients.length === 0 ? (
-            <p>You have no patients currently assigned to you.</p>
-          ) : (
+          {patients.length === 0 ? <p>No patients assigned.</p> : (
             <Table>
               <TableHeader>
                 <TableRow>
@@ -198,37 +178,18 @@ export default function DoctorWidgets() {
               <TableBody>
                 {patients.map((patient) => (
                   <TableRow key={patient.id}>
-                    <TableCell>
-                      <div className="flex items-center gap-3">
-                        <Avatar>
-                          <AvatarFallback>
-                            {patient.full_name.slice(0, 2).toUpperCase()}
-                          </AvatarFallback>
-                        </Avatar>
-                        <span className="font-medium">{patient.full_name}</span>
-                      </div>
+                    <TableCell className="flex items-center gap-3">
+                      <Avatar><AvatarFallback>{patient.full_name.slice(0, 2).toUpperCase()}</AvatarFallback></Avatar>
+                      <span className="font-medium">{patient.full_name}</span>
                     </TableCell>
                     <TableCell>{patient.email}</TableCell>
+                    <TableCell>{new Date(patient.date_of_birth).toLocaleDateString()}</TableCell>
                     <TableCell>
-                      {new Date(patient.date_of_birth).toLocaleDateString()}
-                    </TableCell>
-                    <TableCell>
-                      <Dialog
-                        open={openDialogId === patient.id}
-                        onOpenChange={(isOpen) => setOpenDialogId(isOpen ? patient.id : null)}
-                      >
-                        <DialogTrigger asChild>
-                          <Button variant="outline">Add New Stay</Button>
-                        </DialogTrigger>
+                      <Dialog open={openDialogId === patient.id} onOpenChange={(isOpen) => setOpenDialogId(isOpen ? patient.id : null)}>
+                        <DialogTrigger asChild><Button variant="outline">Add New Stay</Button></DialogTrigger>
                         <DialogContent className="sm:max-w-[600px]">
-                          <DialogHeader>
-                            <DialogTitle>Add New Stay for {patient.full_name}</DialogTitle>
-                          </DialogHeader>
-                          <AddRecordForm
-                            patient={patient}
-                            staffUser={currentUser}
-                            onClose={() => setOpenDialogId(null)}
-                          />
+                          <DialogHeader><DialogTitle>Add New Stay</DialogTitle></DialogHeader>
+                          <AddRecordForm patient={patient} staffUser={currentUser} onClose={() => setOpenDialogId(null)} />
                         </DialogContent>
                       </Dialog>
                     </TableCell>

@@ -1,4 +1,4 @@
-// --- File: app/dashboard/PatientWidgets.tsx (FINAL, NO-LOOP) ---
+// --- File: app/dashboard/PatientWidgets.tsx (FINAL V3, NO JOINS) ---
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -42,7 +42,7 @@ type Appointment = {
   appointment_datetime: string;
   reason: string;
   status: string;
-  staff: { full_name: string };
+  staff: { full_name: string } | null; // Staff can be null
 };
 
 // --- Booking Form Component (Unchanged) ---
@@ -62,16 +62,13 @@ function BookingForm({ assignedDoctors, patientUser, onClose }: { assignedDoctor
 
     try {
       const { error } = await supabase
-        .from('appointments')
-        .insert({
-          patient_id: patientUser.id,
-          staff_id: staffId,
-          appointment_datetime: new Date(dateTime).toISOString(),
-          reason: reason,
-          status: 'pending'
+        .rpc('book_appointment_securely', {
+          staff_id_to_book: staffId,
+          appointment_datetime_to_book: new Date(dateTime).toISOString(),
+          reason_for_visit: reason
         });
-
-      if (error) throw error;
+      
+      if (error) throw error; 
 
       toast.success("Appointment Requested!", {
         description: "Your doctor will review and confirm your request.",
@@ -81,7 +78,7 @@ function BookingForm({ assignedDoctors, patientUser, onClose }: { assignedDoctor
     } catch (error: any) {
       console.error('Error booking appointment:', error);
       toast.error("Booking Failed", {
-        description: `Could not book appointment: ${error.message}`,
+        description: error.message,
       });
     } finally {
       setLoading(false);
@@ -144,6 +141,7 @@ export default function PatientWidgets() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isBookingOpen, setIsBookingOpen] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0); 
 
   useEffect(() => {
     async function fetchPatientData() {
@@ -158,33 +156,27 @@ export default function PatientWidgets() {
       setCurrentUser(user);
 
       try {
-        // --- 1. Fetch Stays (This is RLS-safe) ---
+        // --- 1. Fetch Stays (THIS IS THE UPGRADE) ---
         const { data: staysData, error: staysError } = await supabase
-          .from('hospital_stays')
-          .select('*, attending_staff:attending_staff_id (full_name, role)')
-          .order('admission_date', { ascending: false });
+          .rpc('get_my_hospital_stays');
         if (staysError) throw staysError;
         setStays(staysData as HospitalStay[] || []);
 
-        // --- 2. Fetch Records (This is RLS-safe) ---
+        // --- 2. Fetch Records (THIS IS THE UPGRADE) ---
         const { data: recordsData, error: recordsError } = await supabase
-          .from('health_records')
-          .select('*, created_by_staff:created_by_staff_id (full_name, role)');
+          .rpc('get_my_health_records');
         if (recordsError) throw recordsError;
         setRecords(recordsData as HealthRecord[] || []);
 
-        // --- 3. Fetch Care Team (THIS IS THE UPGRADE) ---
-        // We now call our new, safe function instead of a .select()
+        // --- 3. Fetch Care Team (Safe RPC) ---
         const { data: staffData, error: staffError } = await supabase
           .rpc('get_my_care_team');
         if (staffError) throw staffError;
         setCareTeam(staffData as CareTeamMember[] || []);
         
-        // --- 4. Fetch Appointments (This is RLS-safe) ---
+        // --- 4. Fetch Appointments (Safe RPC) ---
         const { data: apptData, error: apptError } = await supabase
-          .from('appointments')
-          .select('*, staff:staff_id (full_name)')
-          .order('appointment_datetime', { ascending: true });
+          .rpc('get_my_appointments');
         if (apptError) throw apptError;
         setAppointments(apptData as Appointment[] || []);
 
@@ -196,13 +188,18 @@ export default function PatientWidgets() {
       }
     }
     fetchPatientData();
-  }, []);
+  }, [refreshKey]); 
 
   if (loading) return <div>Loading your health records...</div>;
   if (error) return <div className="text-red-500">Error: {error}</div>;
   if (!currentUser) return null;
 
   const assignedDoctors = careTeam.filter((staff) => staff.role === 'doctor');
+
+  const handleBookingSuccess = () => {
+    setIsBookingOpen(false);
+    setRefreshKey(oldKey => oldKey + 1); 
+  }
 
   return (
     <>
@@ -222,7 +219,7 @@ export default function PatientWidgets() {
                 <AccordionContent className="space-y-4 pl-4">
                   <div className="grid grid-cols-2 gap-2">
                     <p><strong>Diagnosis:</strong> {stay.primary_diagnosis}</p>
-                    {stay.attending_staff ? (
+                    {stay.attending_staff?.full_name ? (
                       <p><strong>Attending:</strong> {stay.attending_staff.full_name}</p>
                     ) : ( <p><strong>Attending:</strong> N/A</p> )}
                     <p><strong>Admitted:</strong> {new Date(stay.admission_date).toLocaleString()}</p>
@@ -288,14 +285,14 @@ export default function PatientWidgets() {
                 {appointments.filter(a => a.status === 'pending').length > 0 ? 
                   appointments.filter(a => a.status === 'pending').map(appt => (
                     <li key={appt.id} className="text-sm p-2 bg-yellow-100 dark:bg-yellow-900 rounded-md">
-                      <strong>Pending:</strong> {new Date(appt.appointment_datetime).toLocaleString()} with {appt.staff.full_name}
+                      <strong>Pending:</strong> {new Date(appt.appointment_datetime).toLocaleString()} with {appt.staff?.full_name || 'Unknown Staff'}
                     </li>
                   )) : <p className="text-sm text-gray-500">You have no pending appointments.</p>
                 }
                 {appointments.filter(a => a.status === 'confirmed').length > 0 && 
                   appointments.filter(a => a.status === 'confirmed').map(appt => (
                     <li key={appt.id} className="text-sm p-2 bg-green-100 dark:bg-green-900 rounded-md">
-                      <strong>Confirmed:</strong> {new Date(appt.appointment_datetime).toLocaleString()} with {appt.staff.full_name}
+                      <strong>Confirmed:</strong> {new Date(appt.appointment_datetime).toLocaleString()} with {appt.staff?.full_name || 'Unknown Staff'}
                     </li>
                   ))
                 }
@@ -317,7 +314,7 @@ export default function PatientWidgets() {
             <BookingForm 
               assignedDoctors={assignedDoctors} 
               patientUser={currentUser} 
-              onClose={() => setIsBookingOpen(false)} 
+              onClose={handleBookingSuccess} 
             />
           </DialogContent>
         </Dialog>

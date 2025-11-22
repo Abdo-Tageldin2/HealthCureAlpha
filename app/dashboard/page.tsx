@@ -1,4 +1,4 @@
-// --- File: app/dashboard/page.tsx (with Verification Check) ---
+// --- File: app/dashboard/page.tsx ---
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -11,12 +11,13 @@ import AdminWidgets from './AdminWidgets';
 import PatientWidgets from './PatientWidgets'; 
 import DoctorWidgets from './DoctorWidgets';
 import NurseWidgets from './NurseWidgets';   
+import MFAEnrollment from './MFAEnrollment'; // <-- NEW IMPORT
 
 type Profile = {
   id: string;
   full_name: string;
   role: 'patient' | 'doctor' | 'nurse' | 'admin';
-  is_verified: boolean; // <-- NEW
+  is_verified: boolean;
 };
 
 export default function DashboardPage() {
@@ -41,24 +42,16 @@ export default function DashboardPage() {
 
       if (profileError) {
         console.error('Error fetching profile:', profileError);
-        await supabase.auth.signOut(); // Log them out
+        await supabase.auth.signOut(); 
         router.push('/'); 
         return;
       }
 
-      // --- NEW VERIFICATION CHECK ---
-      // This is the bouncer
-      if (
-        profileData.role !== 'patient' &&
-        profileData.role !== 'admin' &&
-        profileData.is_verified === false
-      ) {
-        // This is an unverified doctor or nurse.
-        await supabase.auth.signOut(); // Kick them out
-        router.push('/pending-approval'); // Send them to the waiting room
+      if (profileData.role !== 'patient' && profileData.role !== 'admin' && profileData.is_verified === false) {
+        await supabase.auth.signOut(); 
+        router.push('/pending-approval'); 
         return;
       }
-      // --- End of check ---
       
       setUser(user);
       setProfile(profileData as Profile);
@@ -67,10 +60,26 @@ export default function DashboardPage() {
     getUserData();
   }, [router]);
 
-  // --- Handle Log Out (unchanged) ---
   const handleLogout = async () => {
     await supabase.auth.signOut();
     router.push('/'); 
+  };
+
+  const handleChangePassword = async () => {
+    const newPassword = prompt("Enter your new password (min 6 chars):");
+    if (!newPassword) return;
+    if (newPassword.length < 6) {
+      alert("Password must be at least 6 characters.");
+      return;
+    }
+
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+
+    if (error) {
+      alert("Error changing password: " + error.message);
+    } else {
+      alert("Password updated successfully!");
+    }
   };
 
   if (loading || !profile) {
@@ -81,7 +90,6 @@ export default function DashboardPage() {
     );
   }
 
-  // --- Main Dashboard View (unchanged) ---
   return (
     <div className="min-h-screen bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
       <header className="flex items-center justify-between p-4 border-b bg-white dark:bg-gray-800">
@@ -96,7 +104,16 @@ export default function DashboardPage() {
               {profile?.full_name.slice(0, 2).toUpperCase() || '??'}
             </AvatarFallback>
           </Avatar>
-          <Button variant="outline" onClick={handleLogout}>Log Out</Button>
+          
+          {/* --- NEW: MFA Button --- */}
+          <MFAEnrollment />
+
+          <Button variant="outline" size="sm" onClick={handleChangePassword}>
+            Change Pass
+          </Button>
+          <Button variant="destructive" size="sm" onClick={handleLogout}>
+            Log Out
+          </Button>
         </div>
       </header>
 

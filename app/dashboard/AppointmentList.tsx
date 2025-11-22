@@ -1,4 +1,4 @@
-// --- File: app/dashboard/AppointmentList.tsx ---
+// --- File: app/dashboard/AppointmentList.tsx (CORRECTED) ---
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -14,9 +14,9 @@ type Appointment = {
   appointment_datetime: string;
   reason: string;
   status: 'pending' | 'confirmed' | 'cancelled';
-  patient: {
+  patient: { // This is the object our new function creates
     full_name: string;
-  };
+  } | null; // It can be null
 };
 
 export default function AppointmentList() {
@@ -28,12 +28,9 @@ export default function AppointmentList() {
     setLoading(true);
     setError(null);
     try {
-      // RLS Policy "Staff can see appointments for their assigned patients"
-      // will be checked by Supabase here.
+      // We are calling our new, safe function
       const { data, error: apptError } = await supabase
-        .from('appointments')
-        .select('*, patient:patient_id (full_name)')
-        .order('appointment_datetime', { ascending: true });
+        .rpc('get_my_staff_appointments');
       
       if (apptError) throw apptError;
       setAppointments(data as Appointment[] || []);
@@ -52,8 +49,7 @@ export default function AppointmentList() {
 
   const handleUpdateStatus = async (id: number, status: 'confirmed' | 'cancelled') => {
     try {
-      // RLS Policy "Staff can update appointments..."
-      // will be checked by Supabase here.
+      // This is safe, our RLS policy handles the 'UPDATE'
       const { error } = await supabase
         .from('appointments')
         .update({ status: status })
@@ -98,7 +94,8 @@ export default function AppointmentList() {
             <TableBody>
               {appointments.map((appt) => (
                 <TableRow key={appt.id}>
-                  <TableCell>{appt.patient.full_name}</TableCell>
+                  {/* This '?' is the null-check that prevents the crash */}
+                  <TableCell>{appt.patient?.full_name || "Unknown Patient"}</TableCell>
                   <TableCell>{new Date(appt.appointment_datetime).toLocaleString()}</TableCell>
                   <TableCell className="max-w-[200px] truncate">{appt.reason}</TableCell>
                   <TableCell>
