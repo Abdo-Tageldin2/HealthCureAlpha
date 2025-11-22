@@ -1,36 +1,49 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# HealthCureAlpha: Secure Healthcare Portal (CISO Project)
 
-## Getting Started
+> **⚠️ Educational Prototype**
+> This project is a demonstration of secure software architecture, HIPAA compliance controls, and Role-Based Access Control (RBAC). It is designed to simulate a secure environment for handling Patient Health Information (PHI).
 
-First, run the development server:
+## 🛡️ Executive Security Summary
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+This application implements a **Zero Trust** architecture. Unlike traditional apps that rely on frontend logic for security, HealthCureAlpha enforces all security policies at the **Database Level** using Row Level Security (RLS). This ensures that even if the application layer is compromised, the data remains segregated and secure.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### Key Security Controls Implemented
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+#### 1. Identity & Access Management (IAM)
+* **Role-Based Access Control (RBAC):** Distinct, hard-separated dashboards for **Admins**, **Doctors**, **Nurses**, and **Patients**.
+* **Multi-Factor Authentication (MFA):** Integrated Time-based One-Time Password (TOTP) support (Google Authenticator) for privileged accounts.
+* **Privileged Account Verification:** "Deny-by-default" workflow. New staff accounts are created in a "Pending" state with zero access until explicitly verified by an Admin.
+* **Session Management:** `AutoLogout` system detects user inactivity (mouse/keyboard idle) and terminates the session to prevent unauthorized physical access (HIPAA Physical Safeguard).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+#### 2. Data Privacy & Integrity
+* **Row Level Security (RLS):** PostgreSQL policies physically prevent data leakage.
+    * *Patients* can only `SELECT` their own records.
+    * *Staff* can only `SELECT` or `INSERT` records for patients securely assigned to them via the `staff_patient_assignments` table.
+* **Immutable Audit Trails:** Every medical record (`health_records`) is automatically stamped with the `created_by_staff_id`. This field is populated by the backend and cannot be spoofed by the frontend client.
+* **Read-Access Logging:** A "Silent Alarm" system (`access_logs`) records every time a staff member views a patient's file, detecting potential insider snooping.
 
-## Learn More
+#### 3. Availability & Resilience
+* **Rate Limiting:** Custom SQL logic prevents Appointment Denial of Service (DoS) attacks. Patients are restricted to one appointment booking per day at the database transaction level.
+* **Data Preservation:** The Admin "Ban" function uses a soft-delete approach (revoking verification) rather than data deletion, preserving the historical audit trail of actions taken by the banned user.
 
-To learn more about Next.js, take a look at the following resources:
+## 🚀 Functional Overview
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Role | Capabilities |
+| :--- | :--- |
+| **Admin** | • User Management (Verify/Ban Staff)<br>• Centralized Provisioning (Assign Doctors to Patients)<br>• System Audit Log Dashboard |
+| **Doctor** | • View assigned patient list<br>• Create new Hospital Stays<br>• Write Diagnoses and Discharge Summaries<br>• Confirm Appointments |
+| **Nurse** | • View assigned patient list<br>• Administer Medications & Lab Tests<br>• Confirm Appointments |
+| **Patient** | • View full medical history & attending staff<br>• Request Appointments (Rate Limited)<br>• Manage Security (Password/MFA) |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## 🛠️ Technical Architecture
 
-## Deploy on Vercel
+* **Frontend:** Next.js 14 (React) with TypeScript
+* **UI Framework:** Tailwind CSS + Shadcn/UI
+* **Backend / Database:** Supabase (PostgreSQL)
+* **Security Engine:** Supabase Auth (GoTrue) + PostgreSQL RLS Policies
+* **Protection:** HTTP Security Headers (HSTS, X-Frame-Options, XSS-Protection)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+---
+
+##
