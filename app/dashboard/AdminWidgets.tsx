@@ -1,4 +1,3 @@
-// --- File: app/dashboard/AdminWidgets.tsx (FINAL AUDIT VERSION) ---
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -18,6 +17,7 @@ type Profile = {
   email: string;
   role: 'patient' | 'doctor' | 'nurse' | 'admin';
   is_verified: boolean;
+  is_banned: boolean; // <--- Critical: Added to track ban status
   [key: string]: any;
 };
 
@@ -26,23 +26,25 @@ type Staff = {
   full_name: string;
 };
 
-// New Type for Audit Logs
 type AuditLog = {
   id: number;
   staff_name: string;
   staff_role: string;
   action: string;
   details: string;
-  created_at: string; // Matches the fixed SQL column name
+  created_at: string; 
 };
 
 export default function AdminWidgets() {
   const [users, setUsers] = useState<Profile[]>([]);
   const [allStaff, setAllStaff] = useState<Staff[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]); // Log State
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   
+  // Track Current Admin ID to prevent self-lockout
+  const [currentAdminId, setCurrentAdminId] = useState<string | null>(null);
+
   const [pendingRoles, setPendingRoles] = useState<{ [userId: string]: string }>({});
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
@@ -52,7 +54,11 @@ export default function AdminWidgets() {
     setLoading(true);
     setError(null);
     try {
-      // 1. Fetch Users
+      // 1. Get Current Admin ID
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) setCurrentAdminId(user.id);
+
+      // 2. Fetch Users (Now includes is_banned from your SQL function)
       const { data: usersData, error: usersError } = await supabase.rpc('get_all_users_as_admin');
       if (usersError) throw usersError;
       setUsers(usersData as Profile[]);
@@ -62,7 +68,7 @@ export default function AdminWidgets() {
       );
       setAllStaff(staffList);
 
-      // 2. Fetch Audit Logs
+      // 3. Fetch Audit Logs
       const { data: logsData, error: logsError } = await supabase
         .rpc('get_audit_logs_as_admin');
       
@@ -87,6 +93,12 @@ export default function AdminWidgets() {
   const handleRoleUpdate = async (userId: string) => {
     const newRole = pendingRoles[userId];
     if (!newRole) return;
+
+    if (userId === currentAdminId) {
+      toast.error("Security Alert", { description: "You cannot demote yourself." });
+      return;
+    }
+
     const { error } = await supabase.rpc('admin_update_user_role', { user_id_to_update: userId, new_role: newRole });
     if (error) {
       toast.error('Error updating role: ' + error.message);
@@ -127,12 +139,18 @@ export default function AdminWidgets() {
   };
 
   const handleBanUser = async (userId: string) => {
+    // Prevent banning yourself
+    if (userId === currentAdminId) {
+       toast.error("You cannot ban yourself.");
+       return;
+    }
+
     const { error } = await supabase.rpc('admin_ban_user', { user_id_to_ban: userId });
     if (error) {
       toast.error("Error banning user: " + error.message);
     } else {
-      toast.success("User banned.");
-      fetchData();
+      toast.success("User has been banned.");
+      fetchData(); // Refresh the table to show the new "Banned" status
     }
   };
 
@@ -144,7 +162,7 @@ export default function AdminWidgets() {
       <Card className="col-span-1 md:col-span-2 lg:col-span-3">
         <CardHeader>
           <CardTitle>User Management & Verification</CardTitle>
-          <CardDescription>Verify staff, assign roles, and manage staff-patient assignments.</CardDescription>
+          <CardDescription>Verify staff, assign roles, and manage system access.</CardDescription>
         </CardHeader>
         <CardContent>
           <Table>
@@ -159,68 +177,113 @@ export default function AdminWidgets() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {users.map((user) => (
-                <TableRow key={user.id}>
-                  <TableCell>{user.full_name}</TableCell>
-                  <TableCell>{user.email}</TableCell>
-                  <TableCell className="font-medium capitalize">{user.role}</TableCell>
-                  <TableCell>
-                    {user.role === 'patient' ? <Badge variant="outline">N/A</Badge> : 
-                     user.is_verified ? <Badge className="bg-green-600">Verified</Badge> : 
-                     <Badge variant="destructive">Pending</Badge>}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex gap-2">
-                      <Select onValueChange={(newRole) => setPendingRoles((prev) => ({ ...prev, [user.id]: newRole }))}>
-                        <SelectTrigger className="w-[120px]"><SelectValue placeholder="Role" /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="patient">Patient</SelectItem>
-                          <SelectItem value="doctor">Doctor</SelectItem>
-                          <SelectItem value="nurse">Nurse</SelectItem>
-                          <SelectItem value="admin">Admin</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <Button variant="outline" size="sm" onClick={() => handleRoleUpdate(user.id)} disabled={!pendingRoles[user.id]}>Update</Button>
-                    </div>
-                  </TableCell>
-                  <TableCell className="flex gap-2">
-                    {user.role === 'patient' && (
-                      <Dialog open={isDialogOpen && selectedPatientId === user.id} onOpenChange={setIsDialogOpen}>
-                        <DialogTrigger asChild>
-                          <Button variant="secondary" size="sm" onClick={() => { setSelectedPatientId(user.id); setIsDialogOpen(true); }}>Assign Staff</Button>
-                        </DialogTrigger>
-                        <DialogContent>
-                          <DialogHeader><DialogTitle>Assign Staff</DialogTitle></DialogHeader>
-                          <div className="py-4">
-                            <Select onValueChange={setSelectedStaffId}>
-                              <SelectTrigger><SelectValue placeholder="Select staff..." /></SelectTrigger>
-                              <SelectContent>
-                                {allStaff.map((staff) => <SelectItem key={staff.id} value={staff.id}>{staff.full_name}</SelectItem>)}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                          <DialogFooter>
-                            <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancel</Button>
-                            <Button onClick={handleAssignStaff}>Assign</Button>
-                          </DialogFooter>
-                        </DialogContent>
-                      </Dialog>
-                    )}
-                    {!user.is_verified && user.role !== 'patient' && (
-                      <Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={() => handleVerifyUser(user.id)}>Verify</Button>
-                    )}
-                    {user.role !== 'admin' && (
-                      <Button size="sm" variant="destructive" onClick={() => handleBanUser(user.id)}>Ban</Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
+              {users.map((user) => {
+                const isCurrentUser = user.id === currentAdminId;
+                const isBanned = user.is_banned === true;
+                
+                // If banned, show red background. If active user, show blue.
+                const rowClass = isCurrentUser 
+                  ? "bg-blue-50 dark:bg-blue-900/20" 
+                  : (isBanned ? "bg-red-50 dark:bg-red-900/10 opacity-75" : "");
+
+                return (
+                  <TableRow key={user.id} className={rowClass}>
+                    <TableCell>
+                      <div className="flex flex-col">
+                        <span className={isBanned ? "line-through text-gray-500" : ""}>{user.full_name}</span>
+                        {isCurrentUser && <span className="text-xs font-bold text-blue-600">(You)</span>}
+                      </div>
+                    </TableCell>
+                    <TableCell>{user.email}</TableCell>
+                    <TableCell className="font-medium capitalize">{user.role}</TableCell>
+                    <TableCell>
+                      {/* STATUS BADGES */}
+                      {isBanned ? (
+                         <Badge variant="destructive" className="font-bold">BANNED</Badge>
+                      ) : user.role === 'patient' ? (
+                         <Badge variant="outline">Patient</Badge>
+                      ) : user.is_verified ? (
+                         <Badge className="bg-green-600">Verified</Badge>
+                      ) : (
+                         <Badge variant="destructive" className="bg-yellow-600">Pending</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex gap-2">
+                        <Select 
+                          onValueChange={(newRole) => setPendingRoles((prev) => ({ ...prev, [user.id]: newRole }))}
+                          disabled={isCurrentUser || isBanned} 
+                        >
+                          <SelectTrigger className="w-[120px]"><SelectValue placeholder="Role" /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="patient">Patient</SelectItem>
+                            <SelectItem value="doctor">Doctor</SelectItem>
+                            <SelectItem value="nurse">Nurse</SelectItem>
+                            <SelectItem value="admin">Admin</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <Button 
+                          variant="outline" 
+                          size="sm" 
+                          onClick={() => handleRoleUpdate(user.id)} 
+                          disabled={!pendingRoles[user.id] || isCurrentUser || isBanned}
+                        >
+                          Update
+                        </Button>
+                      </div>
+                    </TableCell>
+                    <TableCell className="flex gap-2">
+                      
+                      {/* 1. Assign Staff (Only if active patient) */}
+                      {user.role === 'patient' && !isBanned && (
+                        <Dialog open={isDialogOpen && selectedPatientId === user.id} onOpenChange={setIsDialogOpen}>
+                          <DialogTrigger asChild>
+                            <Button variant="secondary" size="sm" onClick={() => { setSelectedPatientId(user.id); setIsDialogOpen(true); }}>Assign Staff</Button>
+                          </DialogTrigger>
+                          <DialogContent>
+                            <DialogHeader><DialogTitle>Assign Staff</DialogTitle></DialogHeader>
+                            <div className="py-4">
+                              <Select onValueChange={setSelectedStaffId}>
+                                <SelectTrigger><SelectValue placeholder="Select staff..." /></SelectTrigger>
+                                <SelectContent>
+                                  {allStaff.map((staff) => <SelectItem key={staff.id} value={staff.id}>{staff.full_name}</SelectItem>)}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <DialogFooter>
+                              <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancel</Button>
+                              <Button onClick={handleAssignStaff}>Assign</Button>
+                            </DialogFooter>
+                          </DialogContent>
+                        </Dialog>
+                      )}
+
+                      {/* 2. Verify Button (Only if unverified staff) */}
+                      {!user.is_verified && user.role !== 'patient' && !isBanned && (
+                        <Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={() => handleVerifyUser(user.id)}>Verify</Button>
+                      )}
+
+                      {/* 3. Ban Button (Disabled if already banned or is admin) */}
+                      {user.role !== 'admin' && !isCurrentUser && (
+                        <Button 
+                          size="sm" 
+                          variant="destructive" 
+                          onClick={() => handleBanUser(user.id)}
+                          disabled={isBanned}
+                        >
+                          {isBanned ? "Banned" : "Ban User"}
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
 
-      {/* --- NEW: Audit Logs Table --- */}
+      {/* Audit Logs Table (Unchanged) */}
       <Card className="col-span-1 md:col-span-2 lg:col-span-3 mt-6">
         <CardHeader>
           <CardTitle>System Access Logs (Audit Trail)</CardTitle>

@@ -1,27 +1,19 @@
-// --- File: app/page.tsx ---
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../lib/supabaseClient'; 
 
+// UI Imports
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { toast } from 'sonner';
-
-function PolicyText() {
-  return (
-    <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
-      <p>By creating an account, you agree to our mandatory Security Policy...</p>
-      {/* ... truncated for brevity, keep your full text here ... */}
-    </div>
-  );
-}
+import TermsContent from '@/components/ui/TermsContent';
 
 export default function Home() {
   const router = useRouter();
@@ -29,13 +21,14 @@ export default function Home() {
   // --- Form State ---
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  // ... Registration fields ...
+  
+  // Registration specific
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState('patient');
   const [phone, setPhone] = useState('');
   const [dob, setDob] = useState('');
   const [licenseNumber, setLicenseNumber] = useState('');
-  const [gender, setGender] = useState('');
+  const [gender, setGender] = useState(''); 
   const [nationalId, setNationalId] = useState('');
   
   // --- UI State ---
@@ -45,25 +38,88 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // --- NEW: MFA State ---
+  // --- MFA & Lockout Logic ---
   const [needsMfa, setNeedsMfa] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const [factors, setFactors] = useState<any[]>([]);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockoutUntil, setLockoutUntil] = useState<Date | null>(null);
 
-  // --- Handle Login (UPDATED FOR 2FA) ---
-  const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setLoading(true);
+  // 1. Check Lockout on Page Load
+  useEffect(() => {
+    const storedLockout = localStorage.getItem('login_lockout_until');
+    const storedAttempts = localStorage.getItem('login_failed_attempts');
+
+    if (storedLockout) {
+      const lockoutDate = new Date(storedLockout);
+      if (new Date() < lockoutDate) {
+        setLockoutUntil(lockoutDate);
+      } else {
+        // Lockout expired, clear it
+        localStorage.removeItem('login_lockout_until');
+        localStorage.removeItem('login_failed_attempts');
+        setFailedAttempts(0);
+      }
+    } else if (storedAttempts) {
+      setFailedAttempts(parseInt(storedAttempts, 10));
+    }
+  }, []);
+
+  // --- 2. SIGN UP VALIDATION ---
+  const validateSignUp = () => {
     setErrorMessage(null);
 
-    if (needsMfa) {
-      // --- PHASE 2: VERIFY MFA CODE ---
-      if (!mfaCode) {
-        setErrorMessage("Please enter your 2FA code.");
-        setLoading(false);
-        return;
-      }
+    // Empty Checks
+    if (!fullName.trim()) { setErrorMessage("Full Name is required."); return false; }
+    if (!nationalId.trim()) { setErrorMessage("National ID is required."); return false; }
+    if (!gender) { setErrorMessage("Gender is required."); return false; }
+    if (!email.trim()) { setErrorMessage("Email is required."); return false; }
+    if (!password) { setErrorMessage("Password is required."); return false; }
+    
+    // Role specific checks
+    if (role === 'patient') {
+        if (!dob) { setErrorMessage("Date of Birth is required."); return false; }
+        if (!phone.trim()) { setErrorMessage("Phone number is required."); return false; }
+    } else {
+        if (!licenseNumber.trim()) { setErrorMessage("Medical License Number is required."); return false; }
+    }
 
+    // Format checks
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(email)) { setErrorMessage("Invalid email format."); return false; }
+    if (password.length < 6) { setErrorMessage("Password must be at least 6 characters."); return false; }
+
+    return true;
+  };
+
+  const handleOpenTerms = () => {
+    if (validateSignUp()) setIsPolicyOpen(true);
+  };
+
+  // --- 3. LOGIN LOGIC (RESTORED) ---
+  const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setErrorMessage(null);
+
+    // Block if Locked Out
+    if (lockoutUntil) {
+      const now = new Date();
+      if (now < lockoutUntil) {
+        const remainingSeconds = Math.ceil((lockoutUntil.getTime() - now.getTime()) / 1000);
+        toast.error(`Account locked. Try again in ${remainingSeconds} seconds.`);
+        return;
+      } else {
+        setLockoutUntil(null);
+        setFailedAttempts(0);
+        localStorage.removeItem('login_lockout_until');
+      }
+    }
+
+    setLoading(true);
+
+    if (needsMfa) {
+      // --- MFA VERIFICATION ---
+      if (!mfaCode) { setErrorMessage("Please enter your 2FA code."); setLoading(false); return; }
       const factorId = factors[0]?.id;
       const { error } = await supabase.auth.mfa.challengeAndVerify({
         factorId: factorId,
@@ -71,50 +127,115 @@ export default function Home() {
       });
 
       if (error) {
-        setErrorMessage(error.message);
+        setErrorMessage("Invalid Code. Please try again.");
         setLoading(false);
       } else {
-        // Success!
+        setFailedAttempts(0);
+        localStorage.removeItem('login_failed_attempts');
         router.push('/dashboard');
       }
 
     } else {
-      // --- PHASE 1: EMAIL & PASSWORD ---
+      // --- STANDARD LOGIN ---
       const { error } = await supabase.auth.signInWithPassword({
         email: email,
         password: password,
       });
 
       if (error) {
-        setErrorMessage(error.message);
+        const newFailCount = failedAttempts + 1;
+        setFailedAttempts(newFailCount);
+        localStorage.setItem('login_failed_attempts', newFailCount.toString());
+
+        if (newFailCount >= 3) {
+          const lockoutTime = new Date(Date.now() + 2 * 60 * 1000); // 2 mins
+          setLockoutUntil(lockoutTime);
+          localStorage.setItem('login_lockout_until', lockoutTime.toISOString());
+          toast.error("Too many failed attempts. Locked for 2 minutes.");
+          setErrorMessage("Account locked due to failed attempts.");
+        } else {
+          const trialsLeft = 3 - newFailCount;
+          setErrorMessage(`Invalid credentials. ${trialsLeft} attempts remaining.`);
+        }
+        
         setLoading(false);
         return;
       }
 
-      // Check if the user has MFA enabled
+      // Success - Clear failures
+      setFailedAttempts(0);
+      localStorage.removeItem('login_failed_attempts');
+
+      // Check for MFA Factors
       const { data: factorsData, error: factorsError } = await supabase.auth.mfa.listFactors();
-      
-      if (factorsError) {
-        // Fallback if something goes wrong checking factors
-        router.push('/dashboard'); 
-        return;
-      }
+      if (factorsError) { router.push('/dashboard'); return; }
 
       const totpFactor = factorsData.totp.find(x => x.status === 'verified');
-
       if (totpFactor) {
-        // MFA is enabled! Show code input.
         setFactors([totpFactor]);
         setNeedsMfa(true);
         setLoading(false);
         setErrorMessage(null);
+        toast.info("Enter 2FA Code");
       } else {
-        // No MFA? Just go to dashboard.
         router.push('/dashboard');
       }
     }
   };
 
+  // --- 4. SIGN UP LOGIC ---
+  const handleSignUp = async () => {
+    if (!validateSignUp()) return;
+
+    setLoading(true);
+    setErrorMessage(null);
+
+    try {
+      // Prepare metadata
+      const metadata: { [key: string]: any } = { 
+        full_name: fullName, 
+        role: role, 
+        gender: gender, 
+        national_id_number: nationalId 
+      };
+
+      if (role === 'patient') {
+        metadata.phone_number = phone;
+        metadata.date_of_birth = dob;
+      } else {
+        metadata.medical_license_number = licenseNumber;
+      }
+
+      const { error } = await supabase.auth.signUp({
+        email: email,
+        password: password,
+        options: { data: metadata },
+      });
+
+      if (error) throw error;
+
+      setIsPolicyOpen(false);
+      toast.success("Account created! Please check your email.");
+      // Optional: switch to login tab or clear form
+      
+    } catch (error: any) {
+      console.error("Signup Error:", error);
+      const msg = error.message?.toLowerCase() || "";
+
+      // Duplicate Handling
+      if (msg.includes("unique constraint") || msg.includes("duplicate key")) {
+         setErrorMessage("Account creation failed. The Email or National ID is already registered.");
+      } else if (msg.includes("already registered")) {
+         setErrorMessage("This email is already in use.");
+      } else {
+         setErrorMessage(error.message || "An unexpected error occurred.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- 5. FORGOT PASSWORD LOGIC ---
   const handleForgotPassword = async () => {
     if (!resetEmail) { toast.error("Enter email."); return; }
     const { error } = await supabase.auth.resetPasswordForEmail(resetEmail, {
@@ -124,60 +245,35 @@ export default function Home() {
     else { setIsForgotPassOpen(false); toast.success("Link sent!"); }
   };
 
-  const handleSignUp = async () => {
-    // ... (Keep your existing signup logic here) ...
-    setLoading(true);
-    setErrorMessage(null);
-    try {
-      const metadata: { [key: string]: any } = { 
-        full_name: fullName, role: role, gender: gender, national_id_number: nationalId
-      };
-      if (role === 'patient') {
-        metadata.phone_number = phone;
-        metadata.date_of_birth = dob;
-      } else {
-        metadata.medical_license_number = licenseNumber;
-      }
-      const { error } = await supabase.auth.signUp({
-        email: email,
-        password: password,
-        options: { data: metadata },
-      });
-      if (error) throw error;
-      setIsPolicyOpen(false);
-      alert('Sign up successful! You can now log in.');
-    } catch (error: any) {
-      setErrorMessage(error.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const isLocked = lockoutUntil && new Date() < lockoutUntil;
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center p-4 md:p-24 bg-gray-100 dark:bg-gray-900">
+    <main className="flex min-h-screen flex-col items-center justify-center p-4 bg-gray-100 dark:bg-gray-900">
       <Tabs defaultValue="login" className="w-full max-w-md">
         <TabsList className="grid w-full grid-cols-2">
           <TabsTrigger value="login">Log In</TabsTrigger>
           <TabsTrigger value="signup">Sign Up</TabsTrigger>
         </TabsList>
-        
-        {/* --- LOGIN TAB --- */}
+
+        {/* --- LOGIN TAB (FULLY IMPLEMENTED) --- */}
         <TabsContent value="login">
           <Card>
             <form onSubmit={handleLogin}>
               <CardHeader>
-                <CardTitle>HealthCureAlpha Portal</CardTitle>
+                <CardTitle>HealthCureAlpha</CardTitle>
                 <CardDescription>Welcome back. Log in to access your dashboard.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 
-                {/* Show Email/Pass ONLY if MFA is NOT required yet */}
-                {!needsMfa && (
+                {!needsMfa ? (
                   <>
                     <div className="space-y-2">
                       <Label htmlFor="login-email">Email</Label>
-                      <Input id="login-email" type="email" placeholder="you@example.com" required
-                        value={email} onChange={(e) => setEmail(e.target.value)} />
+                      <Input 
+                        id="login-email" type="email" placeholder="you@example.com" required
+                        value={email} onChange={(e) => setEmail(e.target.value)} 
+                        disabled={!!isLocked} 
+                      />
                     </div>
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
@@ -186,40 +282,37 @@ export default function Home() {
                           Forgot Password?
                         </button>
                       </div>
-                      <Input id="login-password" type="password" placeholder="••••••••" required
-                        value={password} onChange={(e) => setPassword(e.target.value)} />
-                    </div>
-                  </>
-                )}
-
-                {/* Show MFA Code Input ONLY if MFA IS required */}
-                {needsMfa && (
-                  <div className="space-y-4 animate-in fade-in slide-in-from-right-4">
-                    <div className="p-3 bg-blue-50 text-blue-700 text-sm rounded-md border border-blue-100">
-                      <strong>🔒 2FA Security Check</strong>
-                      <br/>
-                      Please enter the 6-digit code from your authenticator app.
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="mfa-code">Authentication Code</Label>
                       <Input 
-                        id="mfa-code" 
-                        type="text" 
-                        placeholder="123456" 
-                        className="text-center text-xl tracking-widest"
-                        maxLength={6}
-                        autoFocus
-                        value={mfaCode} 
-                        onChange={(e) => setMfaCode(e.target.value)} 
+                        id="login-password" type="password" placeholder="••••••••" required
+                        value={password} onChange={(e) => setPassword(e.target.value)} 
+                        disabled={!!isLocked} 
                       />
                     </div>
+                  </>
+                ) : (
+                  <div className="space-y-4 animate-in fade-in slide-in-from-right-4">
+                    <div className="p-3 bg-blue-50 text-blue-700 text-sm rounded-md border border-blue-100">
+                      <strong>🔒 2FA Security Check</strong><br/>
+                      Enter the 6-digit code from your app.
+                    </div>
+                    <Input 
+                      value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} 
+                      className="text-center tracking-widest text-lg" 
+                      maxLength={6} autoFocus placeholder="000000"
+                    />
+                  </div>
+                )}
+
+                {isLocked && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded text-red-600 text-sm font-bold text-center animate-pulse">
+                    ⛔ Account Temporarily Locked<br/>Please wait 2 minutes.
                   </div>
                 )}
 
               </CardContent>
-              <CardFooter className="flex-col items-start">
-                <Button type="submit" disabled={loading} className="w-full">
-                  {loading ? 'Verifying...' : (needsMfa ? 'Verify Code' : 'Log In')}
+              <CardFooter className="flex-col">
+                <Button type="submit" disabled={loading || !!isLocked} className="w-full">
+                  {loading ? 'Verifying...' : (needsMfa ? 'Verify Code' : isLocked ? 'Locked' : 'Log In')}
                 </Button>
                 {errorMessage && (
                   <p className="mt-4 text-center text-sm font-medium text-red-500">{errorMessage}</p>
@@ -229,72 +322,116 @@ export default function Home() {
           </Card>
         </TabsContent>
 
-        {/* --- SIGN UP TAB (Unchanged, reusing your logic) --- */}
+        {/* --- SIGNUP TAB (WITH LATEST ADDITIONS) --- */}
         <TabsContent value="signup">
           <Card>
             <form onSubmit={(e) => e.preventDefault()}>
               <CardHeader>
-                <CardTitle>Create an Account</CardTitle>
+                <CardTitle>Create Account</CardTitle>
                 <CardDescription>Enter your details to get started.</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-4">
-                {/* ... (Keep your existing sign-up fields here) ... */}
+              <CardContent className="space-y-4 max-h-[60vh] overflow-y-auto pr-2">
+                
+                {/* 1. Full Name */}
                 <div className="space-y-2">
-                  <Label htmlFor="name">Full Name</Label>
-                  <Input id="name" type="text" placeholder="Dr. John Doe" required
-                    value={fullName} onChange={(e) => setFullName(e.target.value)} />
+                  <Label>Full Name <span className="text-red-500">*</span></Label>
+                  <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="John Doe" />
                 </div>
+
+                {/* 2. National ID */}
                 <div className="space-y-2">
-                  <Label htmlFor="signup-email">Email</Label>
-                  <Input id="signup-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+                  <Label>National ID Number <span className="text-red-500">*</span></Label>
+                  <Input 
+                    value={nationalId} 
+                    onChange={(e) => setNationalId(e.target.value)} 
+                    placeholder="Enter National ID" 
+                  />
                 </div>
+
+                {/* 3. Gender */}
                 <div className="space-y-2">
-                  <Label htmlFor="signup-password">Password</Label>
-                  <Input id="signup-password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="role">Role</Label>
-                  <Select onValueChange={setRole} defaultValue="patient">
-                    <SelectTrigger><SelectValue placeholder="Select Role" /></SelectTrigger>
+                  <Label>Gender <span className="text-red-500">*</span></Label>
+                  <Select onValueChange={setGender}>
+                    <SelectTrigger><SelectValue placeholder="Select Gender" /></SelectTrigger>
                     <SelectContent>
-                        <SelectItem value="patient">Patient</SelectItem>
-                        <SelectItem value="doctor">Doctor</SelectItem>
-                        <SelectItem value="nurse">Nurse</SelectItem>
+                      <SelectItem value="male">Male</SelectItem>
+                      <SelectItem value="female">Female</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
-                {/* (Add other fields back if needed: gender, nationalId, phone, etc.) */}
                 
+                {/* 4. Email */}
+                <div className="space-y-2">
+                  <Label>Email <span className="text-red-500">*</span></Label>
+                  <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="john@example.com" />
+                </div>
+                
+                {/* 5. Password */}
+                <div className="space-y-2">
+                  <Label>Password <span className="text-red-500">*</span></Label>
+                  <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Min 6 characters" />
+                </div>
+                
+                {/* 6. Role Selection */}
+                <div className="space-y-2">
+                  <Label>Role</Label>
+                  <Select onValueChange={setRole} defaultValue="patient">
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="patient">Patient</SelectItem>
+                      <SelectItem value="doctor">Doctor</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {role === 'patient' ? (
+                   <>
+                     <div className="space-y-2">
+                        <Label>Date of Birth <span className="text-red-500">*</span></Label>
+                        <Input type="date" value={dob} onChange={(e) => setDob(e.target.value)} />
+                     </div>
+                     <div className="space-y-2">
+                        <Label>Phone Number <span className="text-red-500">*</span></Label>
+                        <Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+123..." />
+                     </div>
+                   </>
+                ) : (
+                   <div className="space-y-2">
+                      <Label>Medical License Number <span className="text-red-500">*</span></Label>
+                      <Input value={licenseNumber} onChange={(e) => setLicenseNumber(e.target.value)} />
+                   </div>
+                )}
               </CardContent>
-              <CardFooter className="flex-col items-start">
-                <Button type="button" onClick={() => setIsPolicyOpen(true)} disabled={loading} className="w-full">
+              <CardFooter className="flex-col">
+                <Button type="button" onClick={handleOpenTerms} className="w-full">
                   Create Account
                 </Button>
+                {errorMessage && (
+                  <p className="text-red-600 font-semibold text-sm mt-3 text-center border border-red-200 bg-red-50 p-2 rounded">
+                    ⚠️ {errorMessage}
+                  </p>
+                )}
               </CardFooter>
             </form>
           </Card>
         </TabsContent>
       </Tabs>
-
-      {/* --- Forgot Password Modal --- */}
+      
+      {/* Forgot Password Modal */}
       <Dialog open={isForgotPassOpen} onOpenChange={setIsForgotPassOpen}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Reset Password</DialogTitle></DialogHeader>
-          <Input placeholder="Email" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} />
-          <DialogFooter>
-            <Button onClick={handleForgotPassword}>Send Link</Button>
-          </DialogFooter>
+           <DialogHeader><DialogTitle>Reset Password</DialogTitle></DialogHeader>
+           <Input placeholder="Enter your email" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} />
+           <DialogFooter><Button onClick={handleForgotPassword}>Send Reset Link</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* --- Policy Modal --- */}
+      {/* Terms Modal */}
       <Dialog open={isPolicyOpen} onOpenChange={setIsPolicyOpen}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Security Policy</DialogTitle></DialogHeader>
-          <div className="h-40 overflow-y-auto"><PolicyText /></div>
-          <DialogFooter>
-            <Button onClick={handleSignUp}>Agree & Create</Button>
-          </DialogFooter>
+          <DialogHeader><DialogTitle>Terms</DialogTitle></DialogHeader>
+          <TermsContent />
+          <DialogFooter><Button onClick={handleSignUp} disabled={loading}>Agree</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </main>

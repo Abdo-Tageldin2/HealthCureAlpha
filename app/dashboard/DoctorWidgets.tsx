@@ -1,4 +1,4 @@
-// --- File: app/dashboard/DoctorWidgets.tsx (WITH AUDIT LOG) ---
+// --- File: app/dashboard/DoctorWidgets.tsx (WITH LOCAL FILE LOGGING) ---
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -7,13 +7,14 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from 'sonner';
 import type { User } from '@supabase/supabase-js';
 import AppointmentList from './AppointmentList';
+import { logSecurityEvent } from '../../lib/logger'; // <-- NEW IMPORT
 
 type PatientProfile = {
   id: string;
@@ -36,14 +37,22 @@ function AddRecordForm({
   const [diagnosis, setDiagnosis] = useState('');
   const [summary, setSummary] = useState('');
 
-  // --- SILENT AUDIT LOG ON OPEN ---
+  // --- SILENT AUDIT LOG (DB + LOCAL FILE) ---
   useEffect(() => {
     const logAccess = async () => {
+      // 1. Log to Database (Online)
       await supabase.from('access_logs').insert({
         staff_id: staffUser.id,
         action: 'Accessed Patient Record',
         details: `Patient: ${patient.full_name} (${patient.email})`
       });
+
+      // 2. Log to Local File (Offline) <-- NEW
+      await logSecurityEvent(
+        'Accessed Patient Record', 
+        `Patient: ${patient.full_name} (${patient.email})`, 
+        staffUser.id
+      );
     };
     logAccess();
   }, []);
